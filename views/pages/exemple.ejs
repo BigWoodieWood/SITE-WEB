@@ -1,0 +1,899 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <%- include('../partials/head') %>
+    <title>Industrial Monitor SCADA Diagram</title>
+    <script src="../release/go.js"></script>
+    <style>
+      html, body { height:100%; margin:0; }
+      body { background:#ffffff; }
+      #page { display:flex; flex-direction:column; min-height:100vh; }
+      #content { flex:1; display:flex; justify-content:center; align-items:center; }
+      #myDiagramDiv { border:solid 1px black; background-color:#ffffff; width:1000px; height:900px; }
+    </style>
+  </head>
+  <body>
+    <%- include('../partials/header') %>
+    <div id="page">
+      <div id="content">
+        <div id="myDiagramDiv"></div>
+        <div id="debugInfo" style="position:fixed; left:12px; bottom:12px; background:#fff; border:1px solid #ccc; padding:6px; z-index:1000; font-family:sans-serif; font-size:12px;"></div>
+        <div id="wavesControls" style="position:fixed; right:12px; top:12px; background:#fff; border:1px solid #ccc; padding:8px; z-index:1000; font-family:sans-serif;">
+          <div style="margin-bottom:6px;"><strong>Distillation Column</strong></div>
+          <label for="fillLevel" id="fillLabel" style="display:block; font-size:13px;">Fill level: <span id="fillValue">0.15</span></label>
+          <input id="fillLevel" type="range" min="0" max="1" step="0.01" value="0.15" aria-labelledby="fillLabel" style="width:180px; display:block; margin-bottom:6px;" />
+          <div style="text-align:right;"><button id="decFill" aria-label="Decrease fill level">-</button> <button id="incFill" aria-label="Increase fill level">+</button></div>
+        </div>
+      </div>
+    </div>
+    <%- include('../partials/footer') %>
+
+        
+
+          
+            
+
+
+
+
+<script id="code">
+  function init() {
+    const FONT = 'bold 13px InterVariable, sans-serif';
+    const tank2 = 'F M 0 0 L 0 100 10 100 10 90 40 90 40 100 50 100 50 0z'; // 50x100 sized-shape
+    
+    const colors = {
+      black: '#000000',
+      white: '#ffffff',
+      gray: '#cccccc',
+      green: '#7ba961',
+      blue: '#00a9b0',
+      pink: '#e483a2',
+      yellow: '#f9c66a',
+      orange: '#e48042',
+      red: '#cf0000',
+      cooper: '#a6672b',
+      grey: '#808080'
+    };
+    //C68346
+    const brushColors = {
+      white: '#cccccc',
+      black: '#555555',
+      blue: colors.blue
+    }
+
+        const textDefaultWhite = { font: '12px InterVariable, sans-serif', stroke: colors.white };
+    const textDefaultBlack = { font: '12px InterVariable, sans-serif', stroke: colors.black };
+    const textDefaultBoldWhite = { font: 'Bold 12px InterVariable, sans-serif', stroke: colors.white };
+    const textDefaultBoldBlack = { font: 'Bold 12px InterVariable, sans-serif', stroke: colors.black };
+
+
+		go.Shape.defineFigureGenerator('Wave', (shape, w, h) => {
+			const geo = new go.Geometry();
+			const fig = new go.PathFigure(0, 0, true);
+      const param1 = shape?.parameter1 ?? 0;
+			geo.add(fig);
+      // w -= 1; // remove slight overlap
+			fig.add(new go.PathSegment(go.SegmentType.Line, w, 0));
+			fig.add(new go.PathSegment(go.SegmentType.Line, w, h*3/4));
+			fig.add(new go.PathSegment(go.SegmentType.QuadraticBezier, 0, h*3/4, w/2, h/4 + h*param1));
+			fig.add(new go.PathSegment(go.SegmentType.Line, 0, 0));
+			return geo;
+		});
+
+    myDiagram = new go.Diagram('myDiagramDiv', {
+      'animationManager.isEnabled': true,
+      'grid.visible': false,
+      'draggingTool.isGridSnapEnabled': true,
+      'resizingTool.isGridSnapEnabled': true,
+      'rotatingTool.snapAngleMultiple': 90,
+      'rotatingTool.snapAngleEpsilon': 45,
+      'undoManager.isEnabled': true,
+      initialContentAlignment: go.Spot.Center,
+      ModelChanged: e => {
+        if (e.isTransactionFinished) updateAnimation();
+      }
+    });
+
+      // Start zoomed out by two increments
+      try {
+        myDiagram.commandHandler.decreaseZoom();
+
+      } catch(_) {}
+
+    // when the document is modified, add a "*" to the title and enable the "Save" button
+    myDiagram.addDiagramListener('Modified', e => {
+      const button = document.getElementById('SaveButton');
+      if (button) button.disabled = !myDiagram.isModified;
+      const idx = document.title.indexOf('*');
+      if (myDiagram.isModified) {
+        if (idx < 0) document.title += '*';
+      } else {
+        if (idx >= 0) document.title = document.title.slice(0, idx);
+      }
+    });
+
+    function makeDistillationColumnPlatePanel(alignment, side) {
+      return new go.Panel('Graduated', {
+          alignment: new go.Spot(alignment, 0),
+          alignmentFocus: new go.Spot(alignment, 0),
+        })
+        .bind('height', 'height', value => value * 0.85)
+        .add(
+          new go.Shape({ geometryString: "M0 0 V400", strokeWidth: 0 })
+            .bind('geometryString', 'height', value => `M0 0 V${value}`),
+          new go.Shape({
+              interval: 1,
+              geometryString: "M0 0 V40",
+              graduatedSkip: n => Boolean(n % 20) ^ side,
+              stroke: 'black',
+              strokeDashArray: [10, 1]
+            })
+            .bind('geometryString', 'width', value => `M0 0 V${value * 0.8}`),
+        );
+    }
+    function convertPathPatternToShape(name) {
+      if (!name) return null;
+      return PathPatterns.get(name);
+    }
+    var PathPatterns = new go.Map();
+    // Simple copper pipe tile
+    PathPatterns.set('CopperPipe', new go.Shape({
+      geometryString: 'F M0-3 1-3 1 3 0 3z',
+      fill: new go.Brush('Linear', {
+        0: '#6f4017',
+        0.18: '#a6672b',
+        0.35: '#c9874f',
+        0.5: '#dda067',
+        0.65: '#c9874f',
+        0.82: '#a6672b',
+        1: '#6f4017',
+        start: go.Spot.Top,
+        end: go.Spot.Bottom,
+      }),
+      stroke: 'transparent'
+    }));
+
+    // Default link template
+    myDiagram.linkTemplateMap.add('',
+      new go.Link({
+          routing: go.Routing.Orthogonal,
+          corner: 12,
+          layerName: 'Background',
+          toShortLength: 3,
+        })
+        .bind('fromEndSegmentLength', 'fromEndSeg')
+        .bind('toEndSegmentLength', 'toEndSeg')
+        .bind('curve', 'curve')
+        .bind('fromSpot', 'fs')
+        .bind('toSpot', 'ts')
+        .add(
+          // Base stroke shape draws the pipe; switches to CopperPipe when color is cooper
+          new go.Shape({ strokeWidth: 8, stroke: colors.black, isPanelMain: true })
+            .bind('stroke', '', d => (d && (d.pathPattern || d.color === colors.cooper)) ? 'transparent' : colors.black)
+            .bind('pathPattern', '', d => {
+              const name = d && d.pathPattern ? d.pathPattern : (d && d.color === colors.cooper ? 'CopperPipe' : null);
+              return name ? convertPathPatternToShape(name) : null;
+            }),
+          new go.Shape({
+              strokeWidth: 3.5,
+              stroke: colors.green,
+              isPanelMain: true,
+            })
+            .bind('stroke', '', d => (d && (d.pathPattern || d.color === colors.cooper)) ? 'transparent' : (d && d.color ? d.color : colors.green)),
+          // From arrowhead: hide if the link's target node is an 'anchor'
+          new go.Shape({ fromArrow: '', stroke: colors.green, fill: colors.green })
+            .bind('fromArrow', '', d => {
+              if (!d) return '';
+              return d.fromArrow || '';
+            })
+            .bind('visible', '', d => {
+              // hide when the source node is a label
+              // also hide when the destination is an anchor (preserve previous behavior)
+              if (d.to) {
+                const toData = myDiagram.model.findNodeDataForKey(d.to);
+                if (toData && toData.category === 'anchor') return false;
+              }
+              return true;
+            })
+            .bind('stroke', 'color')
+            .bind('fill', 'color')
+            .bind('scale', '', d => d && d.color === colors.cooper ? 1.4 : 1)
+            .bind('strokeWidth', '', d => d && d.color === colors.cooper ? 1.5 : 1),
+          // To arrowhead: hide if the link's target node is an 'anchor'
+          new go.Shape({ stroke: colors.green, fill: colors.green, toArrow: 'Triangle' })
+            .bind('toArrow', '', d => {
+              if (!d) return '';
+              return d.toArrow || 'Triangle';
+            })
+            .bind('visible', '', d => {
+              if (!d) return false;
+              // hide when the destination is an anchor (preserve previous behavior)
+              if (d.to) {
+                const toData = myDiagram.model.findNodeDataForKey(d.to);
+                if (toData && toData.category === 'anchor') return false;
+              }
+              return true;
+            })
+            .bind('stroke', 'color')
+            .bind('fill', 'color')
+            .bind('scale', '', d => d && d.color === colors.cooper ? 1.5 : 1)
+            .bind('strokeWidth', '', d => d && d.color === colors.cooper ? 1.5 : 1),
+          // Link label, invisible unless text is specified
+          new go.Panel('Auto', { visible: false })
+            .bind('visible', 'text', t => true)
+            .add(
+              new go.Shape('RoundedRectangle', { strokeWidth: 1, fill: colors.gray }),
+              new go.TextBlock({ margin: new go.Margin(3, 1, 1, 1) })
+                .set(textDefaultWhite)
+                .bind('text')
+            )
+        ));
+    function makeMetalBrush() {
+      let color = '#fff';
+      return new go.Brush('Linear', {
+        0: go.Brush.darken(color),
+        0.2: color,
+        0.33: go.Brush.lighten(color),
+        0.5: color,
+        1: go.Brush.darken(color),
+        start: go.Spot.Left,
+        end: go.Spot.Right
+      });
+    }
+
+    function makeWaveBrush() {
+      return new go.Brush('Linear', {
+        0: 'rgba(163, 183, 202, 1)',
+        0.9: 'rgba(209, 219, 228, 1)',
+        1: 'rgba(209, 219, 228, 1)',
+        start: go.Spot.Top,
+        end: go.Spot.Bottom
+      });
+    }
+
+
+    var WAVE_WIDTH = 50;
+		var WAVE_HEIGHT = 10;
+		var ORIGINAL_WIDTH = 100 * WAVE_WIDTH;
+
+    // Metallic brush that respects a base color; falls back to neutral
+    function getMetalBrush(base){
+      if (base) {
+        return new go.Brush('Linear', {
+          0: go.Brush.darkenBy(base, 0.35),
+          0.15: go.Brush.darkenBy(base, 0.25),
+          0.33: base,
+          0.50: go.Brush.lightenBy(base, 0.40),
+          0.60: go.Brush.lightenBy(base, 0.30),
+          0.90: go.Brush.darkenBy(base, 0.35),
+          1: go.Brush.darkenBy(base, 0.35),
+          start: go.Spot.Left,
+          end: go.Spot.Right
+        });
+      }
+      return makeMetalBrush();
+    }
+
+    // Additional geometry figures
+    const labelLeft = 'F M0 10 25 20 90 20V0H25z';
+    const labelRight = 'F M0 2 70 2 96 20 70 38 0 38z';
+    const valveGeom = 'F1 M0 0 L40 20 40 0 0 20z M20 10 L20 30 M12 30 L28 30';
+    const valveDiffDownGeom = 'F M35 31V57h5v3h4V31H35M22 31V60h4V57h5V31ZM41 0V8h8c22-0 22 10 0 10V57c0 4-3 8-7 8h7V75H17V65h8c-4 0-8-4-8-8V18C-5 18-5 8 17 8h8V0Zm8 11c8-0 13 5-16 5s-24-5-16-5';
+    const valveDiffUpGeom = 'F M49 64c8-0 13-5-16-5S9 64 17 64M41 75V67h8c22 0 22-10 0-10V18c0-4-4-8-8-8h8V0H17V10h7c-4 0-7 4-7 8V57C-5 57-5 67 17 67h8v8ZM35 44V18h5V15h4V44Zm-4 0H22V15h4v3h5V44';
+    const pumpGeom = 'F M9 16H6a2 2 0 112-2H9ZM5 15a1 1 0 012-2M5 14a1 1 0 011-1';
+    const sensorGeom = 'F M 0 0 L 15 15 L 15 20 L 5 20  L 5 15   L 0 15 L 0 10 L -2 10 L -2 4 L 0 4 Z';
+
+
+
+
+    myDiagram.nodeTemplateMap.add('DistillationColumn',
+      new go.Node('Spot', {
+          selectionObjectName: 'CAPSULE',
+          resizable: true,
+          resizeObjectName: 'CAPSULE',
+          locationSpot: go.Spot.Center
+          // ports disabled here to avoid interfering with animations during Step 5
+          // itemTemplate: tankPort
+        })
+        .bindTwoWay('location', 'pos', go.Point.parse, go.Point.stringify)
+        // .bind('itemArray', 'ports')
+        .add(
+          new go.Shape({ geometryString: tank2, fill: makeMetalBrush(), stroke: 'black', strokeWidth: 1 })
+            .bind('height', 'height', value => value + 1)
+            .bind('width', 'width', value => value + 1),
+          new go.Panel('Spot', {isClipping: true})
+            .add(
+              new go.Shape({ geometryString: tank2, name: "CAPSULE", strokeWidth: 0 })
+                .bindTwoWay('height')
+                .bindTwoWay('width'),
+              new go.Panel('Spot')
+                .bind('height')
+                .bind('width')
+                .add(
+                  new go.Shape({fill: 'white', strokeWidth: 0}),
+                  new go.Panel('Vertical', {
+                      alignmentFocus: go.Spot.BottomCenter,
+                      alignment: go.Spot.BottomCenter,
+                      stretch: go.Stretch.Horizontal
+                    })
+                    .add(
+                      new go.Panel('Graduated', {
+                          background: 'transparent',
+                          graduatedMin: 0,
+                          graduatedMax: 100,
+                          graduatedTickBase: 0,
+                          graduatedTickUnit: 1,
+                          width: ORIGINAL_WIDTH,
+                          margin: 0,
+                          stretch: go.Stretch.Horizontal,
+                          name: 'WAVE_GRADUATED_PANEL'
+                        })
+                        .add(
+                          new go.Shape({
+                            name: 'line',
+                            geometryString: 'M0 0 H-' + ORIGINAL_WIDTH,
+                            stroke: 'gray',
+                            strokeWidth: 0
+                          }),
+                          new go.Shape('Wave', {
+                            interval: 1,
+                            parameter1: 0,
+                            name: 'WAVE1',
+                            fill: makeWaveBrush(),
+                            strokeWidth: 0,
+                            desiredSize: new go.Size(WAVE_WIDTH + 1, WAVE_HEIGHT),
+                            graduatedSkip: n => n % 2
+                          }),
+                          new go.Shape('Wave', {
+                            interval: 1,
+                            parameter1: 1,
+                            name: 'WAVE2',
+                            graduatedSkip: n => !(n % 2),
+                            desiredSize: new go.Size(WAVE_WIDTH + 1, WAVE_HEIGHT),
+                            fill: makeWaveBrush(),
+                            strokeWidth: 0
+                          })
+                        ),
+                      new go.Shape({
+                          fill: new go.Brush('Linear', {
+                            0: 'rgba(163, 183, 202, 1)',
+                            0.25: 'rgba(117, 147, 175, 1)',
+                            0.5: 'rgba(71, 111, 149, 1)',
+                            0.75: 'rgba(25, 74, 122, 1)',
+                            start: go.Spot.Top,
+                            end: go.Spot.Bottom
+                          }),
+                          margin: new go.Margin(-1, 0, 0, 0),
+                          strokeWidth: 0,
+                          stretch: go.Stretch.Horizontal,
+                          alignment: go.Spot.BottomCenter,
+                          alignmentFocus: go.Spot.BottomCenter
+                        })
+                        .bind('height', 'fillLevel', (fillLevel, obj) => {
+                          const d = obj.part && obj.part.data ? obj.part.data : {};
+                          const nodeHeight = d.height || 0;
+                          const computed = (fillLevel * nodeHeight) - (WAVE_HEIGHT / 2);
+                          return Math.max(1, computed);
+                        })
+                        .bind('height', 'height', (h, obj) => {
+                          const d = obj.part && obj.part.data ? obj.part.data : {};
+                          const fillLevel = d.fillLevel || 0;
+                          const computed = (fillLevel * h) - (WAVE_HEIGHT / 2);
+                          return Math.max(1, computed);
+                        })
+                    )
+                ),
+                makeDistillationColumnPlatePanel(0, true),
+                makeDistillationColumnPlatePanel(1, false),
+            ),
+            new go.Panel('Auto')
+              .add(
+                new go.Shape({fill: 'rgba(255, 255, 255, 0.9)', stroke: 'black'}),
+                new go.TextBlock('test', {stroke: 'black', margin: 3, font: FONT})
+                  .bind('text')
+              )
+        )
+    );
+
+    // Step 5: Add optional port panel and anchor node template + placement routine (safe no-ops until anchors/ports exist)
+
+    myDiagram.nodeTemplateMap.add('anchor',
+      new go.Node('Spot', {
+          selectable: false,
+          pickable: false,
+        })
+        .bindTwoWay('location', 'pos', go.Point.parse, go.Point.stringify)
+        .add(new go.Shape({ width: 1, height: 1, fill: 'transparent', stroke: null }))
+    );
+
+    // Label template (left/right variants by data.direction)
+    myDiagram.nodeTemplateMap.add('label',
+      new go.Node('Auto', { movable: true, rotatable: false })
+        .bindTwoWay('location', 'pos', go.Point.parse, go.Point.stringify)
+        .add(
+          new go.Shape({
+              geometryString: labelRight,
+              strokeWidth: 0,
+              fill: colors.black,
+              portId: '',
+              fromSpot: new go.Spot(0, 0.5, 10, 0),
+              toSpot: go.Spot.LeftRightSides,
+            })
+            .bind('width')
+            .bind('height')
+            .bind('geometryString', 'direction', d => d === 'right' ? labelRight : labelLeft),
+          new go.TextBlock({ margin: new go.Margin(8, 40, 8, 8), textAlign: 'center', font: '14px sans-serif', stroke: colors.white })
+            .bind('margin', 'direction', d => d === 'right' ? new go.Margin(8, 40, 8, 8) : new go.Margin(8, 8, 8, 40))
+            .bind('alignment', 'direction', d => d === 'right' ? new go.Spot(0.3, 0.5) : new go.Spot(0.7, 0.5))
+            .bind('text')
+        ));
+
+    // Valve templates (no ports; use built-in Spots)
+    myDiagram.nodeTemplateMap.add('valve',
+      new go.Node('Vertical', { movable: true, rotatable: false, locationSpot: new go.Spot(0.5, 1, 0, -21), locationObjectName: 'SHAPE', selectionObjectName: 'SHAPE' })
+        .bindTwoWay('angle')
+        .bindTwoWay('location', 'pos', go.Point.parse, go.Point.stringify)
+        .add(
+          new go.TextBlock({ alignment: go.Spot.Center, textAlign: 'center', margin: 2, stroke: colors.black })
+            .bind('text', 'key')
+            .bindObject('angle', 'angle', a => a === 180 ? 180 : 0),
+          new go.Shape({ name: 'SHAPE', geometryString: valveGeom, strokeWidth: 2, portId: '', fromSpot: new go.Spot(1, 0.35), toSpot: new go.Spot(0, 0.35), toEndSegmentLength: 15 })
+            .bind('fill', '', d => getMetalBrush((d && d.color) ? d.color : colors.black))
+            .bind('stroke', 'color', c => c || '#444')
+        ));
+
+    myDiagram.nodeTemplateMap.add('valveDiffUp',
+      new go.Node('Vertical', {
+          locationSpot: new go.Spot(0.5, 1, 0, -21),
+          locationObjectName: 'SHAPE',
+          selectionObjectName: 'SHAPE',
+          movable: true, rotatable: false
+        })
+        .bindTwoWay('angle')
+        .bindTwoWay('location', 'pos', go.Point.parse, go.Point.stringify)
+        .add(
+          new go.TextBlock({ alignment: go.Spot.Center, textAlign: 'center', margin: 2 })
+            .set(textDefaultBlack)
+            .bind('text', 'key')
+            .bindObject('angle', 'angle', a => a === 180 ? 180 : 0),
+          new go.Shape({
+              name: 'SHAPE',
+              geometryString: valveDiffUpGeom,
+              strokeWidth: 2,
+              portId: '',
+              fromSpot: new go.Spot(0, 0.07, 15),
+              toSpot: new go.Spot(1, 0.07,-15),
+              toEndSegmentLength: 15
+            })
+            .bind('fill', '', d => getMetalBrush((d && d.color) ? d.color : colors.black))
+            .bind('stroke', 'color', c => c || '#444')
+          ));
+
+    myDiagram.nodeTemplateMap.add('valveDiffDown',
+      new go.Node('Vertical', { movable: true, rotatable: false, locationSpot: new go.Spot(0.5, 1, 0, -21), locationObjectName: 'SHAPE', selectionObjectName: 'SHAPE' })
+        .bindTwoWay('angle')
+        .bindTwoWay('location', 'pos', go.Point.parse, go.Point.stringify)
+        .add(
+          new go.TextBlock({ alignment: go.Spot.Center, textAlign: 'center', margin: 2, stroke: colors.black })
+            .bind('text', 'key')
+            .bindObject('angle', 'angle', a => a === 180 ? 180 : 0),
+          new go.Shape({ name: 'SHAPE', geometryString: valveDiffDownGeom, strokeWidth: 2, portId: '', fromSpot: new go.Spot(0, 0.91, 15), toSpot: new go.Spot(1, 0.91, -15), toEndSegmentLength: 15 })
+            .bind('fill', '', d => getMetalBrush((d && d.color) ? d.color : colors.black))
+            .bind('stroke', 'color', c => c || '#444')
+        ));
+
+    // Pump template
+    myDiagram.nodeTemplateMap.add('pump',
+      new go.Node('Vertical', { movable: true, rotatable: false, locationSpot: new go.Spot(0.5, 1, 0, -21), locationObjectName: 'SHAPE', selectionObjectName: 'SHAPE' })
+        .bindTwoWay('angle')
+        .bindTwoWay('location', 'pos', go.Point.parse, go.Point.stringify)
+        .add(
+          new go.TextBlock({ background: '#ffffff', alignment: new go.Spot(1,0,2,10), textAlign: 'center', margin: 2, angle: 90, stroke: colors.black })
+            .bind('text', 'key'),
+          new go.Shape({ name: 'SHAPE', geometryString: pumpGeom, width: 45, height: 40, strokeWidth: 2, portId: '', fromSpot: new go.Spot(1, 0.75), toSpot: new go.Spot(0.35, 0) })
+            .bind('fill', '', d => getMetalBrush((d && d.color) ? d.color : colors.blue))
+            .bind('stroke', 'color', c => c || '#444')
+        ));
+
+    // Monitor template
+    const valuesTableItem =
+      new go.Panel('TableRow')
+        .add(
+          new go.TextBlock('')
+            .set(textDefaultWhite)
+            .bind('text', 'label'),
+          new go.Panel('Spot', { column: 1 })
+            .add(
+              new go.Shape({
+                stroke: colors.red,
+                fill: colors.black,
+                margin: 2,
+                width: 40,
+                height: 15,
+              }),
+              new go.TextBlock('')
+                .set(textDefaultWhite)
+                .bind('text', 'value')
+            ),
+          new go.TextBlock('', { column: 2, alignment: go.Spot.Left })
+            .set(textDefaultWhite)
+            .bind('text', 'unit')
+        );
+
+    const valuesTable =
+      new go.Panel('Table', { itemTemplate: valuesTableItem })
+        .bind('itemArray', 'values');
+
+    // This is a component of the "monitor" node template, showing a dynamic number of status blocks
+    const statusPanelTemplate =
+    new go.Panel('Spot')
+      .add(
+        new go.Shape({ width: 18, height: 18, fill: colors.white })
+          .bind('fill'),
+        new go.TextBlock()
+          .set(textDefaultWhite)
+          .bind('text')
+      );
+    const statusPanel =
+      new go.Panel('Horizontal', {
+          width: 90,
+          height: 20,
+          itemTemplate: statusPanelTemplate,
+        })
+        .bind('itemArray', 'statuses');
+
+    myDiagram.nodeTemplateMap.add('monitor',
+      new go.Node('Auto', { movable: true, rotatable: false })
+        .bindTwoWay('location', 'pos', go.Point.parse, go.Point.stringify)
+        .add(
+          new go.Shape({ fill: colors.black, stroke: '#c8c8c8', strokeWidth: 2 }),
+          new go.Panel('Vertical', { margin: 4 })
+            .add(
+              // Title
+              new go.TextBlock('Title')
+                .set(textDefaultWhite)
+                .bind('text', 'title'),
+              // Notifications
+              statusPanel,
+              // Values
+              valuesTable
+            )
+        ));
+
+        myDiagram.linkTemplateMap.add('monitor',
+      new go.Link({
+          curve: go.Curve.Bezier,
+          layerName: 'Background',
+          fromSpot: go.Spot.Top,
+          fromEndSegmentLength: 30,
+        })
+        .bind('fromSpot', 'fs')
+        .bind('toSpot', 'ts')
+        .add(
+          new go.Shape({
+              strokeWidth: 3,
+              stroke: colors.cooper,
+              strokeDashArray: [3, 4],
+              isPanelMain: true,
+            })
+            .bind('stroke', 'color')
+        ));
+    // Sensor template
+    myDiagram.nodeTemplateMap.add('sensor',
+      new go.Node('Vertical', { movable: true, rotatable: false })
+        .bindTwoWay('location', 'pos', go.Point.parse, go.Point.stringify)
+        .add(
+          new go.Panel('Horizontal', { margin: 4 })
+            .add(
+              new go.Shape({
+                stroke: colors.orange,
+                fill: colors.black,
+                strokeWidth: 2,
+                geometryString: sensorGeom,
+                portId: '',
+                fromSpot: new go.Spot(0, 0.4, 0, 0),
+
+              }),
+              new go.TextBlock({ margin: 2 })
+                .set(textDefaultBlack)
+                .bind('text', 'key')
+            ),
+          new go.Panel('Horizontal')
+            .add(
+              new go.Panel('Spot', { column: 1 })
+                .add(
+                  new go.Shape({
+                    stroke: colors.orange,
+                    fill: colors.black,
+                    margin: 2,
+                    width: 40,
+                    height: 15,
+                  }),
+                  new go.TextBlock('')
+                    .set(textDefaultWhite)
+                    .bind('text', 'value')
+                ),
+              new go.TextBlock('', { column: 2, alignment: go.Spot.Left })
+                .set(textDefaultBlack)
+                .bind('text', 'unit')
+            )
+        ));
+
+        myDiagram.linkTemplateMap.add('sensor',
+      new go.Link({ layerName: 'Background' })
+        .add(new go.Shape({ strokeWidth: 4, stroke: colors.cooper, strokeDashArray: [2, 2] })
+          .bind('stroke', 'color'))
+    );
+
+    // Assign model inline (no textarea/load)
+    myDiagram.model = new go.GraphLinksModel({
+      copiesArrays: true,
+      copiesArrayObjects: true,
+      linkFromPortIdProperty: 'fromPort',
+      linkToPortIdProperty: 'toPort',
+      nodeDataArray: [
+        // LABELS
+        { key: '1', category: 'label', text: 'Cold Water', color: colors.gray, direction: 'left', pos: '700 355', width: 100, height: 22 },
+        { key: '2', category: 'label', text: 'Hot water ', direction: 'left', color: colors.gray, pos: '700 315', width: 100, height: 22 },
+        { key: '3', category: 'label', text: 'Overflow', color: colors.gray, direction: 'left', pos: '50 255', width: 85, height: 22 },
+        { key: 'BIG', category: 'DistillationColumn', pos: '220 300', text: 'BIG', height: 240, width: 100, fillLevel: 0.25 },
+        { key: 'SMALL', category: 'DistillationColumn', pos: '370 300', text: 'SMALL', height: 240, width: 80, fillLevel: 0.15 },
+        { key: 'RESERVOIR', category: 'DistillationColumn', pos: '650 570', text: 'RESERVOIR', height: 80, width: 120, fillLevel: 0.15 },
+        { key: 'TARGET_240_50', category: 'anchor', pos: '369 91' },
+        { key: 'ANCH_BR1', category: 'anchor', pos: '255 365' },
+        { key: 'ANCH_BR2', category: 'anchor', pos: '255 325' },
+        { key: 'ANCH_BR3', category: 'anchor', pos: '395 285' },
+        { key: 'ANCH_BR4', category: 'anchor', pos: '395 245' },
+
+        // VALVES & PUMP
+        { key: 'PURGEV1', category: 'valve', color: colors.cooper, pos: '450 540', angle: 0 },
+        { key: 'PURGEV2', category: 'valve', color: colors.cooper, pos: '350 570', angle: 0 },
+        { key: 'P01', category: 'pump', color: colors.red, pos: '870 563', angle: -90 },
+        { key: 'PV01', category: 'valveDiffUp', color: colors.grey, pos: '620 417' },
+        { key: 'PV02', category: 'valveDiffDown', color: colors.grey, pos: '620 312' },
+        { key: 'PV03', category: 'valveDiffUp', color: colors.grey, pos: '800 200' },
+        { key: 'PV04', category: 'valveDiffDown', color: colors.grey, pos: '800 80' },
+
+        // MONITORS
+        {
+          key: 'DIF_MONITOR',
+          title: 'Monitor Differentiel',
+          category: 'monitor',
+          pos: '900 80',
+          values: [
+            { label: 'PV01', unit: '%', value: '12.0' },
+            { label: 'PV02', unit: '%', value: '12.0' },
+            { label: 'PV03', unit: '%', value: '25.0' },
+            { label: 'PV04', unit: '%', value: '25.0' },
+          ],
+          statuses: [
+            { fill: colors.green },
+            { fill: colors.green },
+            { fill: colors.green },
+            { fill: colors.green },
+          ],
+        },
+        {
+          key: 'ON/OFF_MONITOR',
+          title: 'Monitor ON/OFF',
+          category: 'monitor',
+          pos: '900 300',
+          values: [
+            { label: 'HOT', unit: '%', value: '12.0' },
+            { label: 'COLD', unit: '%', value: '12.0' },
+          ],
+          statuses: [
+            { fill: colors.green },
+            { fill: colors.green },
+          ],
+        },
+
+        // SENSORS
+        { key: 'S1', category: 'sensor', value: '12.0', pos: '414 595', unit: '%' },
+        { key: 'S2', category: 'sensor', value: '12.0', pos: '314 595', unit: '%' },
+      ],
+      linkDataArray: [
+        // Existing links
+        { from: 'SMALL', to: 'TARGET_240_50', fs: 'Top', ts: 'Bottom', fromEndSeg: 100, color: colors.cooper, pathPattern: 'CopperPipe' },
+    
+
+        // From exemple, adapted to Spots and CopperPipe
+        { from: 'BIG',   to: 'PURGEV2', fs: 'Bottom',                                   color: colors.cooper, pathPattern: 'CopperPipe' },
+        { from: 'BIG',   to: '3',       fs: go.Spot.Top, fromEndSeg: 85,                     color: colors.cooper, pathPattern: 'CopperPipe' },
+        { from: 'SMALL', to: 'PURGEV1', fs: 'Bottom',                                   color: colors.cooper, pathPattern: 'CopperPipe' },
+        { from: 'PURGEV2', to: 'RESERVOIR',               ts: 'Top',                    color: colors.cooper, pathPattern: 'CopperPipe' },
+        { from: 'PURGEV1', to: 'RESERVOIR',               ts: 'Top',                    color: colors.cooper, pathPattern: 'CopperPipe' },
+        { from: 'RESERVOIR', to: 'P01', fs: 'Right',                                    color: colors.cooper, pathPattern: 'CopperPipe' },
+        { from: 'P01', to: 'PV04',                        ts: 'Top',                    color: colors.cooper, pathPattern: 'CopperPipe' },
+        { from: 'P01', to: 'PV03',                        ts: 'Top',                    color: colors.cooper, pathPattern: 'CopperPipe' },
+        { from: 'PV04', to: 'BIG',                        ts: go.Spot.Top, color: colors.cooper, pathPattern: 'CopperPipe', toEndSeg: 60 },
+        { from: 'PV04', to: 'TARGET_240_50',              ts: new go.Spot(1, 0.5,0,2),  color: colors.cooper, pathPattern: 'CopperPipe' },
+        { from: 'PV03', to: 'SMALL',                      ts: go.Spot.Top, color: colors.cooper, pathPattern: 'CopperPipe', toEndSeg: 30 },
+        { from: '1', to: 'PV01',                                                        color: colors.cooper, pathPattern: 'CopperPipe' },
+        { from: '2', to: 'PV02',                                                        color: colors.cooper, pathPattern: 'CopperPipe' },
+        { from: 'PV01', to: 'ANCH_BR1',                                                 color: colors.cooper, pathPattern: 'CopperPipe' },
+        { from: 'PV01', to: 'ANCH_BR3', curve: go.Curve.JumpOver,                       color: colors.cooper, pathPattern: 'CopperPipe' },
+        { from: 'PV02', to: 'ANCH_BR2', curve: go.Curve.JumpOver,                       color: colors.cooper, pathPattern: 'CopperPipe' },
+        { from: 'PV02', to: 'ANCH_BR4', toEndSeg: 80,                                   color: colors.cooper, pathPattern: 'CopperPipe' },
+
+        // Monitor links
+        { category: 'monitor', from: 'PV01', to: 'DIF_MONITOR',  fs: 'Bottom', ts: 'Bottom' },
+        { category: 'monitor', from: 'PV02', to: 'DIF_MONITOR',  fs: 'Bottom', ts: 'Bottom' },
+        { category: 'monitor', from: 'PV03', to: 'DIF_MONITOR',  fs: 'Bottom', ts: 'Bottom' },
+        { category: 'monitor', from: 'PV04', to: 'DIF_MONITOR',  fs: 'Bottom', ts: 'Bottom' },
+        { category: 'monitor', from: '1',    to: 'ON/OFF_MONITOR', fs: new go.Spot(1, 0.5,), ts: 'Right' },
+        { category: 'monitor', from: '2',    to: 'ON/OFF_MONITOR', fs: new go.Spot(1, 0.5,), ts: 'Right' },
+
+        // Sensor links
+        { category: 'sensor', from: 'S1', to: 'PURGEV1', fromSpot: 'BottomLeft', toEndSeg: 12, fromEndSeg: 12 },
+        { category: 'sensor', from: 'S2', to: 'PURGEV2', fromEndSeg: 20, toEndSeg: 10 },
+      ],
+    });
+    try { updateAnimation(); } catch(_) {}
+    updateDebug();
+
+    // Removed dynamic anchor placement; using fixed anchor positions in nodeDataArray.
+
+    // Step 7: Center content within the 1000x1000 canvas and apply specific shifts
+    (function centerDiagramOnce(){
+      const CANVAS = 900;
+      // compute bounds from nodeDataArray positions + optional width/height
+      const arr = myDiagram.model && myDiagram.model.nodeDataArray ? myDiagram.model.nodeDataArray : [];
+      let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+      for (let i = 0; i < arr.length; i++) {
+        const d = arr[i];
+        if (!d.pos) continue;
+        const pt = go.Point.parse(d.pos);
+        if (isNaN(pt.x) || isNaN(pt.y)) continue;
+        const w = d.width || 0;
+        const h = d.height || 0;
+        minX = Math.min(minX, pt.x);
+        minY = Math.min(minY, pt.y);
+        maxX = Math.max(maxX, pt.x + w);
+        maxY = Math.max(maxY, pt.y + h);
+      }
+      if (minX === Infinity) return;
+      const contentW = maxX - minX;
+      const contentH = maxY - minY;
+      const offsetX = Math.max(0, (CANVAS - contentW) / 2 - minX);
+      const offsetY = Math.max(0, (CANVAS - contentH) / 2 - minY);
+      myDiagram.model.commit(m => {
+        for (let i = 0; i < arr.length; i++) {
+          const d = arr[i];
+          if (!d.pos) continue;
+          const pt = go.Point.parse(d.pos);
+          if (isNaN(pt.x) || isNaN(pt.y)) continue;
+          const np = new go.Point(pt.x + offsetX, pt.y + offsetY);
+          m.set(d, 'pos', go.Point.stringify(np));
+        }
+      }, 'centerDiagram');
+    })();
+
+
+
+    // Step 4: Add link templates similar to exemple.ejs (kept minimal colors)
+    // Optional path pattern support (CopperPipe)
+    
+    // Monitor link template
+    
+
+    // Sensor link template (dashed)
+    
+
+    // initialize UI controls after the model is set
+    setupControls();
+  }
+
+  // Setup the small control UI to change the column fill level live
+  function setupControls() {
+    const slider = document.getElementById('fillLevel');
+    const display = document.getElementById('fillValue');
+    const dec = document.getElementById('decFill');
+    const inc = document.getElementById('incFill');
+    function getNode() { return myDiagram.findNodeForKey('BIG'); }
+    function setFill(v) {
+      const n = getNode();
+      if (!n) return;
+      const d = n.data;
+      myDiagram.model.startTransaction('setFill');
+      myDiagram.model.set(d, 'fillLevel', Number(v));
+      myDiagram.model.commitTransaction('setFill');
+    }
+    slider.addEventListener('input', (e) => {
+      const v = e.target.value;
+      display.textContent = v;
+      setFill(v);
+    });
+    dec.addEventListener('click', () => {
+      const v = Math.max(0, Number(slider.value) - 0.05).toFixed(2);
+      slider.value = v; display.textContent = v; setFill(v);
+    });
+    inc.addEventListener('click', () => {
+      const v = Math.min(1, Number(slider.value) + 0.05).toFixed(2);
+      slider.value = v; display.textContent = v; setFill(v);
+    });
+    // initialize display from model if present
+    const n = myDiagram.findNodeForKey('BIG');
+    if (n && n.data && typeof n.data.fillLevel !== 'undefined') {
+      const fv = Number(n.data.fillLevel);
+      slider.value = fv; display.textContent = fv.toFixed(2);
+    }
+  }
+
+  var myAnimation = null;
+  var myWavesAnimation = null;
+  var myWavesOffsetAnimation = null;
+
+  //parameter1 isn't something you can animate by default :(
+  //see documentation for more details: https://gojs.net/latest/api/symbols/AnimationManager.html#defineAnimationEffect
+  //also see the intro page on animations: https://gojs.net/latest/intro/animation.html
+  go.AnimationManager.defineAnimationEffect('waves', (obj, startValue, endValue, easing, currentTime, duration, animation) => {
+    let value = easing(currentTime, startValue, endValue - startValue, duration);
+    obj.parameter1 = value;
+  });
+
+  go.AnimationManager.defineAnimationEffect('offset', (obj, startValue, endValue, easing, currentTime, duration, animation) => {
+    let value = easing(currentTime, startValue, endValue - startValue, duration);
+    obj.alignment = new go.Spot(0, 0, value, 0);
+  });
+
+  function updateAnimation() {
+    //for the flow in the pipes
+    if (myAnimation) myAnimation.stop();
+    // Animate the flow in the pipes
+    myAnimation = new go.Animation();
+    myAnimation.easing = go.Animation.EaseLinear;
+    myDiagram.links.each(link =>
+      myAnimation.add(link.findObject('PIPE'), 'strokeDashOffset', 20, 0)
+    );
+    // Run indefinitely
+    myAnimation.runCount = Infinity;
+    myAnimation.start();
+    //for the waves movement
+    if (myWavesAnimation) myWavesAnimation.stop();
+    myWavesAnimation = new go.Animation();
+    myWavesAnimation.easing = go.Animation.EaseInOutQuad;
+    myWavesAnimation.reversible = true;
+    myWavesAnimation.duration = 2000;
+    myDiagram.nodes.each(node => {
+      let wave1 = node.findObject('WAVE1');
+      let wave2 = node.findObject('WAVE2');
+      if (wave1) myWavesAnimation.add(wave1, 'waves', 0, 1);
+      if (wave2) myWavesAnimation.add(wave2, 'waves', 1, 0);
+    });
+    myWavesAnimation.runCount = Infinity;
+    myWavesAnimation.start();
+    //waves offset movement
+    if (myWavesOffsetAnimation) myWavesOffsetAnimation.stop();
+    myWavesOffsetAnimation = new go.Animation();
+    myWavesOffsetAnimation.easing = go.Animation.EaseInOutQuad;
+    myWavesAnimation.reversible = true;
+    myWavesOffsetAnimation.duration = 5000;
+    myDiagram.nodes.each(node => {
+      let waveGraduatedPanel = node.findObject('WAVE_GRADUATED_PANEL');
+      if (waveGraduatedPanel) myWavesOffsetAnimation.add(waveGraduatedPanel, 'offset', -30, 0);
+    });
+    myWavesOffsetAnimation.runCount = Infinity;
+    myWavesOffsetAnimation.start();
+
+    // refresh debug after animations are (re)started
+    updateDebug();
+  }
+
+  function updateDebug() {
+    const dbg = document.getElementById('debugInfo');
+    if (!dbg) return;
+    const enabled = myDiagram && myDiagram.animationManager ? myDiagram.animationManager.isEnabled : false;
+    const animating = (myAnimation && myAnimation.isRunning) || (myWavesAnimation && myWavesAnimation.isRunning) || (myWavesOffsetAnimation && myWavesOffsetAnimation.isRunning);
+    dbg.textContent = `Animation.isEnabled=${enabled} | Animation.isAnimating=${Boolean(animating)}`;
+  }
+
+  // Removed save/load functions; model is assigned inline in init()
+
+  window.addEventListener('DOMContentLoaded', init);
+  // periodically refresh debug info in case external changes occur
+  setInterval(updateDebug, 1000);
+</script>
+
+  </body>
+</html>

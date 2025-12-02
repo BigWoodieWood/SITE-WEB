@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<!--
+  @file accueil.ejs
+  @author Elliot Wood
+  @version 1.0
+  @date 2025-09-02
+  @brief Page d'accueil alternative utilisant EJS.
+-->
+
+<html>
+    
+
+
+<head>
+    <%- include('../partials/head') %>
+    <link rel="stylesheet" href="/stylesheets/forms.css">
+    <title>Insertion de pays</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+</head>
+<body class="container">
+    <header>
+        <%- include('../partials/header') %>
+    </header>
+
+    <main>
+        <h1 class="page-title">Insérer un nouveau pays</h1>
+        <div class="form-card">
+            <form action="/inserts" method="POST" class="form">
+                <div class="form-group">
+                    <label for="nom">Nom du pays<span class="required-star">*</span></label>
+                    <input class="form-control" type="text" id="nom" name="nom" placeholder="Ex: France" required>
+                </div>
+
+                <div class="form-group">
+                    <label for="Capitale">Capitale<span class="required-star">*</span></label>
+                    <input class="form-control" type="text" id="Capitale" name="Capitale" placeholder="Ex: Paris" required>
+                </div>
+
+                <div class="form-group">
+                    <label for="NbHab">Nombre d'habitants<span class="required-star">*</span></label>
+                    <input class="form-control" type="number" id="NbHab" name="NbHab" min="0" step="1" placeholder="Ex: 68000000" required>
+                </div>
+
+                <div class="form-group">
+                    <label for="DensitePop">Densité de population<span class="required-star">*</span></label>
+                    <input class="form-control" type="number" id="DensitePop" name="DensitePop" min="0" step="0.01" placeholder="Ex: 120.5" required>
+                </div>
+
+                <div class="form-group">
+                    <label for="DejaVisite">Déjà visité (O/N)<span class="required-star">*</span></label>
+                    <select class="form-control" id="DejaVisite" name="DejaVisite" required>
+                        <option value="">— Sélectionner —</option>
+                        <option value="O">Oui</option>
+                        <option value="N">Non</option>
+                    </select>
+                    <p class="hint">Utilisé par les requêtes 2 et 4.</p>
+                </div>
+
+                <div class="form-group">
+                    <label for="Commentaires">Commentaires</label>
+                    <textarea class="form-control" id="Commentaires" name="Commentaires" rows="3" placeholder="Note facultative..."></textarea>
+                    <p class="hint">Laissez vide si vous n'avez pas de commentaire.</p>
+                </div>
+
+                <div class="form-actions">
+                    <button type="submit" class="btn btn-primary">Insérer</button>
+                    <a class="btn btn-default" href="/requeteAlls">Annuler</a>
+                </div>
+            </form>
+        </div>
+    </main>
+    
+
+    <footer>
+        <%- include('../partials/footer') %>
+    </footer>
+</body>
+</html>

@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>GoJS Test</title>
+  <script src="https://unpkg.com/gojs/release/go.js"></script>
+  <style>
+    html, body { height: 100%; margin: 0; padding: 0; }
+    #myDiagramDiv { width: 100%; height: 100%; background-color: #f0f0f0; }
+  </style>
+</head>
+<body>
+  <div id="myDiagramDiv"></div>
+
+  <script>
+    const $ = go.GraphObject.make;
+    const diagram = $(go.Diagram, "myDiagramDiv", { "undoManager.isEnabled": true });
+
+    diagram.model = new go.GraphLinksModel(
+      [
+        { key: 1, text: "Pump", color: "lightblue" },
+        { key: 2, text: "Valve", color: "lightgreen" }
+      ],
+      [
+        { from: 1, to: 2 }
+      ]
+    );
+  </script>
+</body>
+</html>

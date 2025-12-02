@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<!--
+  @file accueil.ejs
+  @author Elliot Wood
+  @version 1.0
+  @date 2025-09-02
+  @brief Page d'accueil alternative utilisant EJS.
+-->
+
+<html>
+    
+
+
+<head>
+    <%- include('../partials/head') %>
+    <link rel="stylesheet" href="/stylesheets/forms.css">
+    <title>Suppression de pays</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    
+</head>
+<body class="container">
+    <header>
+        <%- include('../partials/header') %>
+    </header>
+
+    <main>
+        <h1 class="page-title">Supprimer un pays</h1>
+        <div class="form-card">
+            <form action="/deletes" method="POST" class="form">
+                <div class="form-group">
+                    <label for="nom">Nom du pays<span class="required-star">*</span></label>
+                    <input class="form-control" type="text" id="nom" name="nom" placeholder="Ex: France" required>
+                </div>
+                <div class="form-actions">
+                    <button type="submit" class="btn btn-danger">Supprimer</button>
+                    <a class="btn btn-default" href="/requeteAlls">Annuler</a>
+                </div>
+            </form>
+        </div>
+    </main>
+    
+
+    <footer>
+        <%- include('../partials/footer') %>
+    </footer>
+</body>
+</html>

@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<!--
+  @file requete.ejs
+  @author Elliot Wood
+  @version 1.0
+  @date 2025-10-20
+  @brief Page générique pour afficher les résultats des requêtes SQL dans un tableau.
+-->
+<html>
+<head>
+    <%- include('../partials/head') %>
+    <link rel="stylesheet" href="/stylesheets/requete.css">
+</head>
+<body class="container">
+    <header>
+        <%- include('../partials/header') %>
+    </header>
+
+    <main>
+        <h1><%= title %></h1>
+        
+        <% if (rows && rows.length > 0) { %>
+            <p class="result-count">
+                <strong><%= rows.length %></strong> résultat<%= rows.length > 1 ? 's' : '' %> trouvé<%= rows.length > 1 ? 's' : '' %>
+            </p>
+            
+            <div class="table-container">
+                <table class="results-table">
+                    <thead>
+                        <tr>
+                            <% columns.forEach(function(column) { %>
+                                <th><%= column %></th>
+                            <% }); %>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <% rows.forEach(function(row) { %>
+                            <tr>
+                                <% columns.forEach(function(column) { %>
+                                    <td><%= row[column] !== null ? row[column] : 'NULL' %></td>
+                                <% }); %>
+                            </tr>
+                        <% }); %>
+                    </tbody>
+                </table>
+            </div>
+        <% } else { %>
+            <div class="no-results">
+                <p>Aucun résultat trouvé pour cette requête.</p>
+            </div>
+        <% } %>
+    </main>
+
+    <footer>
+        <%- include('../partials/footer') %>
+    </footer>
+</body>
+</html>
